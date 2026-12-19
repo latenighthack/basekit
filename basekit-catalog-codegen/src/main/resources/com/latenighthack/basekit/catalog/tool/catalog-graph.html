@@ -30,6 +30,9 @@ header h1 { font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; }
 header .stats, header .legend { color: var(--muted); white-space: nowrap; }
 header .legend svg { vertical-align: middle; margin: 0 4px 0 10px; }
 header .spacer { flex: 1; }
+header h1 { overflow: hidden; text-overflow: ellipsis; }
+header button { white-space: nowrap; }
+header:has(#focus-bar:not([hidden])) .legend { display: none; }
 input[type=search] {
   width: 220px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg); color: var(--text); font: inherit;
@@ -62,12 +65,39 @@ svg text { fill: var(--text); font-family: var(--font); }
 .node .event-row.redirect .event { fill: var(--redirect); }
 .node:hover .box, .node.hl .box { stroke: var(--accent); stroke-width: 2; }
 .node.match .box { stroke: var(--match); stroke-width: 3; }
-.dim { opacity: .2; }
+.dim { opacity: .25; } /* search only */
+#layouts { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; }
+#layouts button { background: transparent; color: var(--muted); border-color: transparent; padding: 4px 9px; }
+#layouts button:hover { color: var(--text); }
+#layouts button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+#layouts[hidden] { display: none; }
+#overview.map .node .title { font-size: 15px; }
+#overview.map .entry .box { stroke: var(--accent); fill: var(--node-head); }
+#overview.map .edge:not(.hl) { opacity: .65; }
+#overview.map .edge.stubbed { display: none; }
+body.show-all #overview.map .edge.stubbed { display: inline; }
+body.show-all #overview.map .edge:not(.hl) { opacity: .42; }
+@media (max-width: 1370px) { header .legend { display: none; } }
+@media (max-width: 1030px) { header .stats, header .focus-label { display: none; } }
+@media (max-width: 850px) {
+  header { gap: 6px; padding: 0 8px; }
+  header h1 { display: none; }
+  header input[type=search] { width: min(190px, 24vw); }
+}
+@media (max-width: 550px) {
+  header { height: 88px; flex-wrap: wrap; align-content: center; }
+  header .spacer { display: none; }
+  #layouts, #focus-bar { flex-basis: 100%; justify-content: center; }
+  #focus-bar button { padding: 5px 7px; }
+  header input[type=search] { flex: 1; }
+  #canvas { top: 88px; }
+  header button { white-space: nowrap; }
+}
 .edge path.line { fill: none; stroke: var(--edge); stroke-width: 1.4; }
 .edge.mutation path.line { stroke: var(--mutation); stroke-dasharray: 6 4; }
 .edge.redirect path.line { stroke: var(--redirect); stroke-dasharray: 12 3 2 3; }
 .edge.orphan path.line { stroke-dasharray: 2 4; }
-.edge.hl path.line { stroke: var(--accent); stroke-width: 2.6; }
+.edge.hl path.line { stroke: var(--accent); stroke-width: 2; }
 .edge path.hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
 .edge.stubbed:not(.hl) path { display: none; }
 body.show-all .edge.stubbed path { display: inline; }
@@ -153,9 +183,15 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   <span class="spacer"></span>
   <span id="focus-bar" hidden>
     <span class="focus-label" id="focus-label"></span>
+    <button id="sources" aria-pressed="false" title="Expand the events on incoming screens">Source events</button>
     <button id="details" title="Show this screen's details">Details</button>
     <button id="reset-view" title="Back to the whole graph (Esc)">Reset view</button>
   </span>
+  <div id="layouts" role="group" aria-label="Graph layout">
+    <button data-layout="map" title="Screen names and a minimal set of connections. Click a screen to see every event.">Map</button>
+    <button data-layout="balanced" title="Full events with tall layers split across columns">Balanced</button>
+    <button data-layout="layers" title="Original layout, one column per tap distance">Layers</button>
+  </div>
   <input type="search" id="search" placeholder="Find a screen…" autocomplete="off">
   <button id="all-edges" aria-pressed="false" title="Draw every edge in full, including those into busy screens">All edges</button>
   <button id="fit" title="Fit the graph to the window">Fit</button>
@@ -247,18 +283,18 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
       node.rows.push({ type: "empty", y });
       y += ROW;
     }
-    node.width = Math.ceil(width);
-    node.height = y + 8;
+    node.detailWidth = Math.ceil(width);
+    node.detailHeight = y + 8;
   }
   for (const edge of events) if (edge.target) edge.target.incoming.push(edge);
   // In a larger graph, edges into a screen many events open are drawn as short "→ Name" stubs; the full
   // line shows on hover, or for every edge with "All edges".
   const HUB_INCOMING = 6, HUB_MIN_NODES = 12;
   const hubs = new Set(nodes.length >= HUB_MIN_NODES ? nodes.filter((node) => node.incoming.length >= HUB_INCOMING) : []);
-  for (const edge of events) edge.stub = hubs.has(edge.target);
+
   const totalEvents = events.length;
-  document.getElementById("stats").textContent =
-    `${data.nodes.filter((n) => n.screen).length} screens · ${totalEvents} events`;
+  const stats = document.getElementById("stats");
+  stats.textContent = `${nodes.filter((n) => n.screen).length} screens · ${totalEvents} events`;
 
   // ---------- layout: layered, left to right ----------
   const successors = new Map(nodes.map((node) => [node, [...new Set(events.filter((e) => e.node === node && e.target).map((e) => e.target))]]));
@@ -285,6 +321,7 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   const first = starts.length ? starts : nodes.slice(0, 1);
   for (const node of first) layer.set(node, 0);
   spread(first);
+  const fromEntry = new Set(order);
   // Screens the entry doesn't reach (deep links, separate flows, unembedded components) sit one column
   // left of the nearest screen they open, or start from column 0 when they open none that is placed.
   for (let unplaced = nodes.filter((node) => !layer.has(node)); unplaced.length; unplaced = nodes.filter((node) => !layer.has(node))) {
@@ -326,46 +363,10 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
     sweep(successorsForward, layers.slice(0, -1).reverse());
   }
 
-  const columns = [];
-  let x = 0;
-  for (const nodesInLayer of layers) {
-    const columnWidth = Math.max(0, ...nodesInLayer.map((node) => node.width));
-    const columnHeight = nodesInLayer.reduce((sum, node) => sum + node.height, 0) + GAP_Y * Math.max(0, nodesInLayer.length - 1);
-    let y = -columnHeight / 2;
-    for (const node of nodesInLayer) {
-      node.x = x + (columnWidth - node.width) / 2;
-      node.y = y;
-      y += node.height + GAP_Y;
-    }
-    columns.push({ x, width: columnWidth, nodes: nodesInLayer });
-    x += columnWidth + GAP_X;
-  }
-
-  // A forward edge that skips columns passes each column in between through a gap between boxes.
-  const crossings = new Map();
-  function passThrough(column, wantedY) {
-    const used = crossings.get(column) || 0;
-    crossings.set(column, used + 1);
-    const obstacles = column.nodes.map((node) => [node.y - 14, node.y + node.height + 14]);
-    let y = wantedY;
-    const blocking = obstacles.find(([top, bottom]) => y > top && y < bottom);
-    if (blocking) {
-      const [top, bottom] = blocking;
-      y = (y - top < bottom - y) ? top - (used % 4) * 7 : bottom + (used % 4) * 7;
-    }
-    return y;
-  }
-
-  // Incoming edges share the target's left side, ordered by where they come from.
-  for (const node of nodes) {
-    node.incoming.sort((a, b) => (a.node.y + a.row.y) - (b.node.y + b.row.y) || a.node.x - b.node.x);
-    const top = 14, span = Math.max(node.height - 2 * top, 1);
-    node.incoming.forEach((edge, i) => { edge.entryY = node.y + top + span * (i + 0.5) / node.incoming.length; });
-  }
-
   // ---------- drawing ----------
   const canvas = document.getElementById("canvas");
   if (!nodes.length) {
+    document.getElementById("layouts").hidden = true;
     document.getElementById("empty").hidden = false;
     return;
   }
@@ -378,7 +379,7 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   root.append(defs);
   const viewport = svg("g");
   const edgeLayer = svg("g"), nodeLayer = svg("g"), stubLayer = svg("g");
-  const fullGroup = svg("g");
+  const fullGroup = svg("g", { id: "overview" });
   fullGroup.append(edgeLayer, nodeLayer, stubLayer);
   viewport.append(fullGroup);
   root.append(viewport);
@@ -397,106 +398,235 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
     return d + ` L${last[0]},${last[1]}`;
   };
 
-  let detour = 0;
-  for (const edge of events) {
-    if (!edge.target) continue;
-    const x1 = edge.node.x + edge.node.width, y1 = edge.node.y + edge.row.y + ROW / 2;
-    const x2 = edge.target.x, y2 = edge.entryY;
-    let d;
-    const from = layer.get(edge.node), to = layer.get(edge.target);
-    if (x2 > x1 + 30) {
-      // Waypoints at both sides of every column the edge crosses, joined by horizontal-tangent curves.
-      const points = [[x1, y1]];
-      for (let l = from + 1; l < to; l++) {
-        const column = columns[l];
-        const t = (column.x + column.width / 2 - x1) / (x2 - x1);
-        const y = passThrough(column, y1 + (y2 - y1) * t);
-        points.push([column.x - 10, y], [column.x + column.width + 10, y]);
+  // Keep tap order, splitting crowded layers into consecutive columns.
+  // Score possible height budgets by the scale at which the graph will fit.
+  function splitLayers(gapX, gapY) {
+    const height = (node) => node.height + gapY;
+    const min = Math.max(...nodes.map(height));
+    const max = Math.max(...layers.map((group) => group.reduce((h, node) => h + height(node), 0)));
+    let best = layers, bestScale = 0;
+    for (let step = 0; step <= 36; step++) {
+      const limit = min * Math.pow(max / min, step / 36);
+      const result = [];
+      let width = 0, tallest = 0;
+      for (const group of layers) {
+        let column = [], used = 0, widest = 0;
+        for (const node of group) {
+          if (column.length && used + height(node) > limit) {
+            result.push(column);
+            width += widest + gapX;
+            column = []; used = widest = 0;
+          }
+          column.push(node);
+          used += height(node);
+          tallest = Math.max(tallest, used);
+          widest = Math.max(widest, node.width);
+        }
+        if (column.length) {
+          result.push(column);
+          width += widest + gapX;
+        }
       }
-      points.push([x2, y2]);
-      d = `M${x1},${y1}`;
-      for (let i = 1; i < points.length; i++) {
-        const [px, py] = points[i - 1], [qx, qy] = points[i];
-        if (py === qy && i % 2 === 0 && i < points.length - 1) { d += ` L${qx},${qy}`; continue; }
-        const dx = Math.max(30, (qx - px) / 2);
-        d += ` C${px + dx},${py} ${qx - dx},${qy} ${qx},${qy}`;
-      }
-    } else {
-      // Back edges, self edges and edges within a column run below every box in the columns they span.
-      const low = Math.min(from, to), high = Math.max(from, to);
-      const spanned = columns.slice(low, high + 1).flatMap((column) => column.nodes);
-      const below = Math.max(...spanned.map((node) => node.y + node.height)) + 22 + (detour++ % 8) * 9;
-      d = rounded([[x1, y1], [x1 + 26 + (detour % 4) * 6, y1], [x1 + 26 + (detour % 4) * 6, below], [x2 - 26, below], [x2 - 26, y2], [x2, y2]]);
+      const scale = Math.min(canvas.clientWidth / (width - gapX), canvas.clientHeight / (tallest - gapY));
+      if (scale > bestScale) { bestScale = scale; best = result; }
     }
-    const marker = edge.kind === "mutation" ? "arrow-mutation" : edge.kind === "redirect" ? "arrow-redirect" : "arrow";
-    const line = svg("path", { class: "line", d, "marker-end": `url(#${marker})` });
-    const hit = svg("path", { class: "hit", d });
-    const group = svg("g", { class: `edge ${edge.kind}${edge.node.reachable ? "" : " orphan"}${edge.stub ? " stubbed" : ""}` }, line, hit);
-    edge.group = group;
-    edge.line = line;
-    edge.marker = marker;
-    group.addEventListener("mouseenter", (e) => { highlightEdges([edge]); tooltip(e, `${edge.item.vm}.${eventText(edge.row.event)}`); });
-    group.addEventListener("mousemove", (e) => tooltip(e));
-    group.addEventListener("mouseleave", () => { clearHighlight(); tooltip(null); });
-    group.addEventListener("click", () => { if (!moved) focusOn(edge.node.name); });
-    edgeLayer.append(group);
-    if (edge.stub) {
-      const label = `→ ${edge.target.name}`;
-      const width = measure(label, "mono") + 12;
-      const stub = svg("g", { class: `stub ${edge.kind}` },
-        svg("line", { x1, y1, x2: x1 + 14, y2: y1 }),
-        svg("rect", { x: x1 + 14, y: y1 - 9, width, height: 18, rx: 9 }),
-        svg("text", { x: x1 + 20, y: y1 + 4 }, label));
-      edge.stubGroup = stub;
-      stub.addEventListener("mouseenter", () => highlightEdges([edge]));
-      stub.addEventListener("mouseleave", clearHighlight);
-      stub.addEventListener("click", () => { if (!moved) focusOn(edge.target.name); });
-      stubLayer.append(stub);
-    }
+    return best;
   }
 
-  for (const node of nodes) {
-    const group = svg("g", { class: `node${node.reachable ? "" : " orphan"}`, transform: `translate(${node.x},${node.y})` });
-    group.append(svg("rect", { class: "box", width: node.width, height: node.height, rx: 8 }));
-    group.append(svg("path", { class: "head", d: `M0,8 a8,8 0 0 1 8,-8 h${node.width - 16} a8,8 0 0 1 8,8 v${HEAD - 12} h${-node.width} z` }));
-    group.append(svg("text", { class: "title", x: PAD, y: node.route || !node.screen ? 18 : 24 }, node.name));
-    if (hubs.has(node)) group.append(svg("text", { class: "incoming", x: node.width - PAD, y: 18, "text-anchor": "end" }, `← ${node.incoming.length}`));
-    if (node.route) group.append(svg("text", { class: "route", x: PAD, y: 32 }, node.route));
-    else if (!node.screen) group.append(svg("text", { class: "route", x: PAD, y: 32 }, "component · no navigator"));
-    for (const row of node.rows) {
-      if (row.type === "label") {
-        group.append(svg("text", { class: "item-label", x: PAD, y: row.y + 14 }, row.text));
-      } else if (row.type === "empty") {
-        group.append(svg("text", { class: "empty", x: PAD, y: row.y + 15 }, "no navigation events"));
+  // Keep a shortest path from an entry to each screen it reaches. Then connect
+  // separate flows with the fewest extra edges, even if they share a layer.
+  function mapEdges() {
+    const selected = new Set();
+    const parent = new Map();
+    function root(node) {
+      while (parent.has(node)) node = parent.get(node);
+      return node;
+    }
+    function connect(edge) {
+      const source = root(edge.node), target = root(edge.target);
+      if (source === target) return;
+      parent.set(target, source);
+      selected.add(edge);
+    }
+    const distance = (edge) => Math.abs(edge.target.y - edge.node.y) + Math.abs(edge.target.x - edge.node.x);
+    const nearest = (a, b) => distance(a) - distance(b);
+    for (const node of nodes) {
+      const candidates = node.incoming.filter((edge) => forward(edge.node, node) &&
+        (!fromEntry.has(node) || fromEntry.has(edge.node)));
+      if (candidates.length) connect(candidates.sort(nearest)[0]);
+    }
+    const remaining = events.filter((edge) => edge.target && !selected.has(edge));
+    for (const edge of remaining.sort(nearest)) connect(edge);
+    return selected;
+  }
+
+  function drawOverview(mode) {
+    const map = mode === "map";
+    const gapX = map ? 58 : GAP_X, gapY = map ? 26 : GAP_Y;
+    fullGroup.classList.toggle("map", map);
+    for (const group of [nodeLayer, stubLayer, edgeLayer]) group.replaceChildren();
+    for (const node of nodes) {
+      node.width = map ? Math.max(148, Math.ceil(measure(node.name, "title") * 1.2) + PAD * 2) : node.detailWidth;
+      node.height = map ? 42 : node.detailHeight;
+      for (const row of node.rows) row.group = null;
+    }
+    const arrangement = mode === "layers" ? layers : splitLayers(gapX, gapY);
+    const columnOf = new Map();
+    arrangement.forEach((group, i) => group.forEach((node) => columnOf.set(node, i)));
+    const columns = [];
+    let x = 0;
+    for (const nodesInLayer of arrangement) {
+      const columnWidth = Math.max(0, ...nodesInLayer.map((node) => node.width));
+      const columnHeight = nodesInLayer.reduce((sum, node) => sum + node.height, 0) + gapY * Math.max(0, nodesInLayer.length - 1);
+      let y = -columnHeight / 2;
+      for (const node of nodesInLayer) {
+        node.x = x + (columnWidth - node.width) / 2;
+        node.y = y;
+        y += node.height + gapY;
+      }
+      columns.push({ x, width: columnWidth, nodes: nodesInLayer });
+      x += columnWidth + gapX;
+    }
+
+    // A forward edge that skips columns passes each column in between through a gap between boxes.
+    const crossings = new Map();
+    function passThrough(column, wantedY) {
+      const used = crossings.get(column) || 0;
+      crossings.set(column, used + 1);
+      const padding = gapY / 2;
+      const obstacles = column.nodes.map((node) => [node.y - padding, node.y + node.height + padding]);
+      let y = wantedY;
+      const blocking = obstacles.find(([top, bottom]) => y > top && y < bottom);
+      if (blocking) {
+        const [top, bottom] = blocking;
+        y = (y - top < bottom - y ? top : bottom) + (used % 5 - 2) * 3;
+      }
+      return y;
+    }
+
+    // Incoming edges share the target's left side, ordered by where they come from.
+    for (const node of nodes) {
+      node.incoming.sort((a, b) => (a.node.y + a.row.y) - (b.node.y + b.row.y) || a.node.x - b.node.x);
+      const top = 14, span = Math.max(node.height - 2 * top, 1);
+      node.incoming.forEach((edge, i) => { edge.entryY = node.y + top + span * (i + 0.5) / node.incoming.length; });
+    }
+
+    const primary = map ? mapEdges() : null;
+    let detour = 0;
+    for (const edge of events) {
+      if (!edge.target) continue;
+      edge.stub = map ? !primary.has(edge) : hubs.has(edge.target);
+      edge.stubGroup = null;
+      const x1 = edge.node.x + edge.node.width;
+      const y1 = edge.node.y + (map ? edge.node.height / 2 : edge.row.y + ROW / 2);
+      const x2 = edge.target.x, y2 = edge.entryY;
+      let d;
+      const from = columnOf.get(edge.node), to = columnOf.get(edge.target);
+      if (x2 > x1 + 30) {
+        // Waypoints at both sides of every column the edge crosses, joined by horizontal-tangent curves.
+        const points = [[x1, y1]];
+        for (let l = from + 1; l < to; l++) {
+          const column = columns[l];
+          const t = (column.x + column.width / 2 - x1) / (x2 - x1);
+          const y = passThrough(column, y1 + (y2 - y1) * t);
+          points.push([column.x - 10, y], [column.x + column.width + 10, y]);
+        }
+        points.push([x2, y2]);
+        d = `M${x1},${y1}`;
+        for (let i = 1; i < points.length; i++) {
+          const [px, py] = points[i - 1], [qx, qy] = points[i];
+          if (py === qy && i % 2 === 0 && i < points.length - 1) { d += ` L${qx},${qy}`; continue; }
+          const dx = Math.max(30, (qx - px) / 2);
+          d += ` C${px + dx},${py} ${qx - dx},${qy} ${qx},${qy}`;
+        }
       } else {
-        const indent = row.item.self ? PAD : PAD + 8;
-        const rowGroup = svg("g", { class: `event-row ${row.event.kind}` },
-          svg("rect", { class: "row-bg", x: 1, y: row.y, width: node.width - 2, height: ROW }),
-          svg("text", { class: "event", x: indent, y: row.y + 15 }, eventText(row.event)),
-          svg("circle", { class: "port", cx: node.width, cy: row.y + ROW / 2, r: 3 }));
-        row.group = rowGroup;
-        rowGroup.addEventListener("mouseenter", () => highlightEdges([row.edge]));
-        rowGroup.addEventListener("mouseleave", clearHighlight);
-        rowGroup.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (!moved) focusOn(node.name);
-        });
-        group.append(rowGroup);
+        // Back edges, self edges and edges within a column run below every box in the columns they span.
+        const low = Math.min(from, to), high = Math.max(from, to);
+        const spanned = columns.slice(low, high + 1).flatMap((column) => column.nodes);
+        const below = Math.max(...spanned.map((node) => node.y + node.height)) + 22 + (detour++ % 8) * 9;
+        d = rounded([[x1, y1], [x1 + 26 + (detour % 4) * 6, y1], [x1 + 26 + (detour % 4) * 6, below], [x2 - 26, below], [x2 - 26, y2], [x2, y2]]);
+      }
+      const marker = edge.kind === "mutation" ? "arrow-mutation" : edge.kind === "redirect" ? "arrow-redirect" : "arrow";
+      const line = svg("path", { class: "line", d, "marker-end": `url(#${marker})` });
+      const hit = svg("path", { class: "hit", d });
+      const group = svg("g", { "data-event": edge.id, class: `edge ${edge.kind}${edge.node.reachable ? "" : " orphan"}${edge.stub ? " stubbed" : ""}` }, line, hit);
+      edge.group = group;
+      edge.line = line;
+      edge.marker = marker;
+      group.addEventListener("mouseenter", (e) => { highlightEdges([edge]); tooltip(e, `${edge.item.vm}.${eventText(edge.row.event)}`); });
+      group.addEventListener("mousemove", (e) => tooltip(e));
+      group.addEventListener("mouseleave", () => { clearHighlight(); tooltip(null); });
+      group.addEventListener("click", () => { if (!moved) focusOn(edge.node.name); });
+      edgeLayer.append(group);
+      if (edge.stub && !map) {
+        const label = `→ ${edge.target.name}`;
+        const width = measure(label, "mono") + 12;
+        const stub = svg("g", { class: `stub ${edge.kind}` },
+          svg("line", { x1, y1, x2: x1 + 14, y2: y1 }),
+          svg("rect", { x: x1 + 14, y: y1 - 9, width, height: 18, rx: 9 }),
+          svg("text", { x: x1 + 20, y: y1 + 4 }, label));
+        edge.stubGroup = stub;
+        stub.addEventListener("mouseenter", () => highlightEdges([edge]));
+        stub.addEventListener("mouseleave", clearHighlight);
+        stub.addEventListener("click", () => { if (!moved) focusOn(edge.target.name); });
+        stubLayer.append(stub);
       }
     }
-    node.group = group;
-    group.addEventListener("mouseenter", () => highlightNode(node));
-    group.addEventListener("mouseleave", clearHighlight);
-    group.addEventListener("click", () => { if (!moved) focusOn(node.name); });
-    nodeLayer.append(group);
+
+    for (const node of nodes) {
+      const group = svg("g", { class: `node${node.reachable ? "" : " orphan"}`, transform: `translate(${node.x},${node.y})` });
+      group.append(svg("rect", { class: "box", width: node.width, height: node.height, rx: 8 }));
+      if (map) {
+        group.classList.toggle("entry", node.route === "/");
+        group.append(svg("text", { class: "title", x: PAD, y: 26 }, node.name));
+      } else {
+        group.append(svg("path", { class: "head", d: `M0,8 a8,8 0 0 1 8,-8 h${node.width - 16} a8,8 0 0 1 8,8 v${HEAD - 12} h${-node.width} z` }));
+        group.append(svg("text", { class: "title", x: PAD, y: node.route || !node.screen ? 18 : 24 }, node.name));
+        if (hubs.has(node)) group.append(svg("text", { class: "incoming", x: node.width - PAD, y: 18, "text-anchor": "end" }, `← ${node.incoming.length}`));
+        if (node.route) group.append(svg("text", { class: "route", x: PAD, y: 32 }, node.route));
+        else if (!node.screen) group.append(svg("text", { class: "route", x: PAD, y: 32 }, "component · no navigator"));
+        for (const row of node.rows) {
+          if (row.type === "label") {
+            group.append(svg("text", { class: "item-label", x: PAD, y: row.y + 14 }, row.text));
+          } else if (row.type === "empty") {
+            group.append(svg("text", { class: "empty", x: PAD, y: row.y + 15 }, "no navigation events"));
+          } else {
+            const indent = row.item.self ? PAD : PAD + 8;
+            const rowGroup = svg("g", { class: `event-row ${row.event.kind}` },
+              svg("rect", { class: "row-bg", x: 1, y: row.y, width: node.width - 2, height: ROW }),
+              svg("text", { class: "event", x: indent, y: row.y + 15 }, eventText(row.event)),
+              svg("circle", { class: "port", cx: node.width, cy: row.y + ROW / 2, r: 3 }));
+            row.group = rowGroup;
+            rowGroup.addEventListener("mouseenter", () => highlightEdges([row.edge]));
+            rowGroup.addEventListener("mouseleave", clearHighlight);
+            rowGroup.addEventListener("click", (e) => {
+              e.stopPropagation();
+              if (!moved) focusOn(node.name);
+            });
+            group.append(rowGroup);
+          }
+        }
+      }
+      node.group = group;
+      group.addEventListener("mouseenter", () => highlightNode(node));
+      group.addEventListener("mouseleave", clearHighlight);
+      group.addEventListener("click", () => { if (!moved) focusOn(node.name); });
+      nodeLayer.append(group);
+    }
+
   }
 
   // ---------- highlighting ----------
   const tooltipElement = document.getElementById("tooltip");
+  let tooltipTimer;
   function tooltip(event, text) {
-    if (!event) { tooltipElement.style.display = "none"; return; }
-    if (text != null) tooltipElement.textContent = text;
-    tooltipElement.style.display = "block";
+    if (!event || text != null) {
+      clearTimeout(tooltipTimer);
+      tooltipElement.style.display = "none";
+      if (!event) return;
+      tooltipElement.textContent = text;
+      tooltipTimer = setTimeout(() => { tooltipElement.style.display = "block"; }, 250);
+    }
     tooltipElement.style.left = `${event.clientX + 12}px`;
     tooltipElement.style.top = `${event.clientY + 12}px`;
   }
@@ -506,20 +636,19 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
       if (!edge.group) continue;
       const on = edges.includes(edge);
       edge.group.classList.toggle("hl", on);
-      edge.group.classList.toggle("dim", !on);
       edge.line.setAttribute("marker-end", `url(#${on ? "arrow-hl" : edge.marker})`);
       edge.row.group?.classList.toggle("hl", on);
       edge.stubGroup?.classList.toggle("hl", on);
-      edge.stubGroup?.classList.toggle("dim", !on);
     }
     for (const node of nodes) {
       node.group.classList.toggle("hl", nodesInvolved.has(node));
-      node.group.classList.toggle("dim", !nodesInvolved.has(node));
     }
   }
   function highlightNode(node) {
-    highlightEdges(events.filter((edge) => edge.node === node || edge.target === node));
-    node.group.classList.remove("dim");
+    // Avoid lighting an entire neighbourhood when crossing a hub.
+    const nearby = events.filter((edge) => (!edge.stub || document.body.classList.contains("show-all")) &&
+      (edge.node === node || edge.target === node));
+    if (nearby.length < HUB_INCOMING) highlightEdges(nearby);
   }
   function clearHighlight() {
     for (const edge of events) {
@@ -537,7 +666,7 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   const view = { x: 0, y: 0, k: 1 };
   const apply = () => viewport.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`);
   const zoomAt = (factor, cx, cy) => {
-    const k = Math.min(3, Math.max(0.15, view.k * factor));
+    const k = Math.min(3, Math.max(0.02, view.k * factor));
     view.x = cx - (cx - view.x) * (k / view.k);
     view.y = cy - (cy - view.y) * (k / view.k);
     view.k = k;
@@ -546,7 +675,7 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   function fit() {
     const box = (focusGroup || fullGroup).getBBox(), width = canvas.clientWidth, height = canvas.clientHeight;
     const k = Math.min(1.25, (width - 60) / box.width, (height - 60) / box.height);
-    view.k = Math.max(0.15, k);
+    view.k = Math.max(0.02, k);
     view.x = (width - box.width * view.k) / 2 - box.x * view.k;
     view.y = (height - box.height * view.k) / 2 - box.y * view.k;
     apply();
@@ -606,10 +735,44 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   window.addEventListener("pointercancel", release);
   document.getElementById("fit").addEventListener("click", fit);
   const allEdges = document.getElementById("all-edges");
-  allEdges.hidden = hubs.size === 0;
+  const layouts = document.getElementById("layouts");
+  const layoutButtons = [...layouts.querySelectorAll("button")];
+  let layoutMode, layoutWidth, layoutHeight;
+  const sizeChanged = () => canvas.clientWidth !== layoutWidth || canvas.clientHeight !== layoutHeight;
+  function updateOverviewLabel() {
+    const simplified = fullGroup.classList.contains("map") && !document.body.classList.contains("show-all");
+    const visible = simplified ? events.filter((edge) => !edge.stub).length : totalEvents;
+    const count = visible === totalEvents ? totalEvents : `${visible} of ${totalEvents}`;
+    stats.textContent = `${nodes.filter((n) => n.screen).length} screens · ${count} events`;
+  }
+  function setLayout(mode) {
+    tooltip(null);
+    layoutMode = mode;
+    layoutWidth = canvas.clientWidth;
+    layoutHeight = canvas.clientHeight;
+    allEdges.title = mode === "map" ? "Show all connections" : "Show full connections to busy screens";
+    drawOverview(mode);
+    updateOverviewLabel();
+    for (const button of layoutButtons) button.setAttribute("aria-pressed", String(button.dataset.layout === mode));
+    allEdges.hidden = !events.some((edge) => edge.stub);
+    applySearch();
+    fit();
+  }
+  for (const button of layoutButtons) button.addEventListener("click", () => setLayout(button.dataset.layout));
+  // Reflow once the window settles. Leave the hidden overview alone until Reset.
+  let resizeTimer;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (focused) fit();
+      else if (sizeChanged()) setLayout(layoutMode);
+    }, 120);
+  });
   allEdges.addEventListener("click", () => {
     const on = document.body.classList.toggle("show-all");
     allEdges.setAttribute("aria-pressed", String(on));
+    updateOverviewLabel();
+    fit();
   });
 
   // ---------- search ----------
@@ -636,12 +799,17 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   // rows that do; the box itself in the middle with all its events; the screens it opens on the right.
   let focused = null, focusGroup = null, savedView = null;
   const focusBar = document.getElementById("focus-bar");
+  const sourceToggle = document.getElementById("sources");
+  sourceToggle.addEventListener("click", () => {
+    sourceToggle.setAttribute("aria-pressed", String(sourceToggle.getAttribute("aria-pressed") !== "true"));
+    renderFocus(focused);
+  });
   const subtitleOf = (node) => node.route || (node.screen ? null : "component · no navigator");
 
   function layoutBox(spec) {
     let y = HEAD;
     let width = Math.max(measure(spec.name, "title") + 2 * PAD + 20, MIN_WIDTH);
-    if (spec.subtitle) width = Math.max(width, measure(spec.subtitle, "label") + 2 * PAD);
+    if (spec.subtitle) width = Math.max(width, measure(spec.subtitle, "mono") + 2 * PAD);
     const rows = spec.rows.map((row) => {
       const placed = { ...row, y };
       if (row.type === "label") {
@@ -692,14 +860,27 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   }
 
   function renderFocus(node) {
+    tooltip(null);
     focusGroup?.remove();
     const incoming = events.filter((edge) => edge.target === node && edge.node !== node);
     const outgoing = events.filter((edge) => edge.node === node);
     const sources = [...new Set(incoming.map((edge) => edge.node))];
     const destinations = [...new Set(outgoing.filter((edge) => edge.target && edge.target !== node).map((edge) => edge.target))];
 
-    const sourceBoxes = sources.map((source) =>
-      layoutBox({ name: source.name, subtitle: subtitleOf(source), node: source, rows: rowsFor(source, incoming) }));
+    // Keep every incoming edge, but let busy screens use one header per source.
+    sourceToggle.hidden = !sources.length;
+    const expanded = sourceToggle.getAttribute("aria-pressed") === "true";
+    const sourceBoxes = sources.map((source) => {
+      const rows = rowsFor(source, incoming);
+      const ports = rows.filter((row) => row.type === "event");
+      const summary = ports.length > 1 ? ports.length + " events" : ports[0].event.method;
+      const subtitle = expanded ? subtitleOf(source) : summary;
+      const box = layoutBox({ name: source.name, subtitle, node: source, rows: expanded ? rows : [] });
+      box.ports = expanded ? box.rows.filter((row) => row.type === "event") : ports.map((row, i) => ({
+        ...row, y: (i + 1) * box.height / (ports.length + 1) - ROW / 2,
+      }));
+      return box;
+    });
     const focusRows = rowsFor(node, outgoing);
     const focusBox = layoutBox({
       name: node.name, subtitle: subtitleOf(node), node, rows: focusRows,
@@ -716,17 +897,18 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
 
     // Three columns, each centred on the focus box.
     const columns = [sourceBoxes, [focusBox], destinationBoxes];
+    const spacing = 12;
     let x = 0;
     for (const column of columns) {
       const width = Math.max(0, ...column.map((box) => box.width));
-      const height = column.reduce((sum, box) => sum + box.height, 0) + GAP_Y * Math.max(0, column.length - 1);
+      const height = column.reduce((sum, box) => sum + box.height, 0) + spacing * Math.max(0, column.length - 1);
       let y = -height / 2;
       for (const box of column) {
         box.x = x + (width - box.width) / 2;
         box.y = y;
-        y += box.height + GAP_Y;
+        y += box.height + spacing;
       }
-      if (column.length) x += width + GAP_X + 40;
+      if (column.length) x += width + 116;
     }
 
     const group = svg("g");
@@ -763,7 +945,7 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
     };
 
     // Into the focus box: entry points spread down its left side in source order.
-    const entering = sourceBoxes.flatMap((box) => box.rows.filter((row) => row.type === "event").map((row) => ({ box, row })));
+    const entering = sourceBoxes.flatMap((box) => box.ports.map((row) => ({ box, row })));
     entering.forEach(({ box, row }, i) => {
       const y2 = focusBox.y + 14 + Math.max(focusBox.height - 28, 1) * (i + 0.5) / entering.length;
       drawEdge(row, curve(box.x + box.width, box.y + row.y + ROW / 2, focusBox.x, y2), box);
@@ -810,7 +992,9 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
     focusGroup = group;
     viewport.append(group);
     fullGroup.style.display = "none";
+    stats.hidden = true;
     focusBar.hidden = false;
+    layouts.hidden = true;
     allEdges.hidden = true;
     document.getElementById("focus-label").replaceChildren(
       el("b", {}, node.name), ` · opened from ${sources.length} · opens ${destinations.length}`);
@@ -820,7 +1004,7 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
   function focusOn(name, push = true) {
     const node = byName.get(name);
     if (!node) return;
-    if (!focused) savedView = { ...view };
+    if (!focused) { savedView = { ...view }; clearHighlight(); }
     focused = node;
     if (push) window.history.pushState(null, "", `#focus=${encodeURIComponent(name)}`);
     renderFocus(node);
@@ -828,13 +1012,17 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
 
   function resetView(push = true) {
     if (!focused) return;
+    tooltip(null);
     focused = null;
     focusGroup?.remove();
     focusGroup = null;
     fullGroup.style.display = "";
+    stats.hidden = false;
     focusBar.hidden = true;
-    allEdges.hidden = hubs.size === 0;
-    if (savedView) { Object.assign(view, savedView); apply(); }
+    layouts.hidden = false;
+    allEdges.hidden = !events.some((edge) => edge.stub);
+    if (sizeChanged()) setLayout(layoutMode);
+    else if (savedView) { Object.assign(view, savedView); apply(); }
     if (push) window.history.pushState(null, "", location.pathname + location.search);
   }
 
@@ -999,7 +1187,9 @@ details.type > div { border-left: 2px solid var(--border); padding: 2px 0 2px 10
     else if (event.key === "/" && document.activeElement !== search) { event.preventDefault(); search.focus(); }
   });
 
-  fit();
+  const requested = new URLSearchParams(location.search).get("layout");
+  setLayout(layoutButtons.some((button) => button.dataset.layout === requested)
+    ? requested : nodes.length >= HUB_MIN_NODES ? "map" : "layers");
   const params = new URLSearchParams(location.hash.slice(1));
   if (params.get("focus")) focusOn(params.get("focus"), false);
   if (params.get("screen")) openModal(params.get("screen"));

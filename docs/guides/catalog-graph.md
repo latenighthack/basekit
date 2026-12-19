@@ -1,45 +1,51 @@
 # Navigation graph page
 
 `basekit-catalog-codegen graph` turns a [`catalog.yaml`](catalog.md) into a single HTML file. The
-file is self-contained: inline CSS and JavaScript, no network requests. It shows:
+file contains its own CSS, JavaScript and catalog data. You can open it offline.
 
-- **The graph:** a box for every screen, listing each navigation event the screen and the components
-  it embeds declare (`RoomItem` · `onItemTapped() → Room`), with one edge per event to the screen it
-  opens. The edges are styled by kind:
-  - action events are solid;
-  - mutation events (a one-argument function with `@NavigateTo`) are dashed;
-  - redirects (`redirects_to`: screens a screen replaces itself with, without a tap) are purple
-    dash-dot;
-  - events of a component that no screen embeds are dotted, on a dashed box, because no navigator
-    reaches them. A `hosted: true` component is the exception: it has its own navigator, so its box
-    and events are drawn like a screen's.
-- **Focus view:** clicking a box, one of its events, or a stub redraws the graph around that screen:
-  - on the left, the screens that open it, each showing only the rows that do;
-  - in the middle, the screen with all its events;
-  - on the right, the screens it opens, in the order of the rows that open them.
+## Layouts
 
-  Clicking a box in the focus view focuses on that one instead. **Details** opens the screen's details,
-  and **Reset view** (or Esc) returns to the whole graph at the same position. Each focus is recorded in
-  the URL as `#focus=Name`, so the browser's back button steps back through them, and a link with that
-  fragment opens the focus view directly.
-- **Screen details:** **Details** in the focus view, or clicking the focused box, opens a panel with:
-  - the screen's route, route args, args, response and redirects;
-  - its full state, with catalog types expanded;
-  - its actions, mutations (with what they bind), lists, children and identity.
+The graph has a box for each screen and for each top-level component with navigation events.
+Use the buttons above the graph to switch layouts.
+
+| Layout | What it shows |
+| --- | --- |
+| **Map** | Screen names and a minimal set of connections. It keeps shortest paths from the entry screen and connects separate flows wherever the catalog links them. **All edges** reveals the other events, including return paths and self-links. |
+| **Balanced** | Every event row, with crowded layers split across columns to fit the window. |
+| **Layers** | Every event row, with one column per tap distance from the entry screen (route `/`). |
+
+Graphs with 12 or more boxes open in Map. Smaller graphs open in Layers. To choose a layout
+in a link, use `?layout=map`, `?layout=balanced` or `?layout=layers` before any fragment.
+For example, `catalog.html?layout=balanced#focus=Room` opens Room and returns to Balanced on reset.
+Resizing the window refits the graph and recalculates column splits in Map and Balanced.
+
+## Reading the graph
+
+- **Events.** Balanced and Layers list the navigation events declared by a screen and its embedded
+  components (`RoomItem` · `onItemTapped() → Room`). Each event has an edge to its destination.
+  - Solid lines represent actions.
+  - Dashed lines represent mutations (one-argument functions with `@NavigateTo`).
+  - Purple dash-dot lines represent redirects (`redirects_to`) that happen without a tap.
+  - A component that no navigator reaches has a dashed box and dotted lines.
+    A `hosted: true` component has its own navigator, so its box and lines look like a screen's.
+- **Focus view.** Click a box, event or stub to see all events involving that screen in any layout.
+  The left column summarizes each source and keeps a line for each incoming event. **Source events**
+  expands the summaries into individual rows. The middle box lists every outgoing event, and the
+  right column shows the destinations.
+
+  Click a source or destination to focus on it. **Reset view** (or Esc) restores the previous
+  position unless the window changed size. Each focus adds `#focus=Name` to the URL, so you can
+  share a direct link or use the browser's back button to retrace your steps.
+- **Screen details.** Click **Details** or the focused box to see the screen's route, route args,
+  args, response, redirects, full state, actions, mutations and bindings, lists, children and identity.
 
   Each `→ Screen` chip opens that screen. Rows and children expand in place. Every entry links to
   where it is declared.
 
-**Layout.**
-- Screens are placed in columns by tap distance from the entry screen (route `/`): each screen sits
-  one column right of the nearest screen that opens it.
-- Screens the entry doesn't reach, such as deep-link entries, sit one column left of the nearest
-  screen they open.
-- Edges that point left, or stay within a column, run around the boxes.
-
-**Busy screens.** In a graph of 12 or more boxes, a screen that 6 or more events open is badged with
-its count (`← 21`). Edges into it are drawn as short `→ Name` stubs: hovering a stub, its row or the
-screen shows the full lines, and **All edges** draws them all.
+**Busy screens.** In Balanced and Layers, graphs with 12 or more boxes show an incoming count
+(`← 21`) on screens opened by at least six events. Hover over a short `→ Name` stub or its event
+row to trace that connection. **All edges** draws every line in full. Hovering a box highlights
+its connections only when fewer than six are visible. Other boxes stay at normal brightness.
 
 Pan by dragging or scrolling. Zoom with pinch, Ctrl/⌘ + scroll, or a mouse wheel. **Fit** shows the
 whole graph. `/` focuses the search box; Enter focuses the first match. Opening the page with
