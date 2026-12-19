@@ -4,6 +4,13 @@ All notable changes to basekit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may break API).
 
+## [0.9.2] — 2026-12-19
+
+- Catalog graph: add Map, Balanced and Layers layouts with automatic reflow on resize.
+  Map preserves shortest paths from the entry screen and connects separate flows.
+- Use gentler hover highlighting and compact incoming source summaries in focus view,
+  with a Source events toggle to expand every incoming event.
+
 ## [0.9.1] — 2026-11-24
 
 - Swift: `BasekitNavigationPostHog` depends on `posthog-ios` `from: "3.98.1"` (3.98.1 up to, not
